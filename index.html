@@ -1043,7 +1043,7 @@ function finLoad(fresh) {
   google.script.run.withSuccessHandler(function (d) {
     if (d._kept) { finTake(d); return; } // the copy kept in this browser, shown while the server answers
     FIN.loading = false;
-    if (d._same && FIN.data) { delete FIN.data._kept; finStamp(); return; } // that copy was already current
+    if (d._same && FIN.data) { delete FIN.data._kept; finStamp(); if (FIN_SITE === 'SK' && !bkReady() && !BKS.loading) bkLoad(); return; } // that copy was already current (3 Dec: its ledger is still fetched)
     if (FIN.data && FIN.data._kept && (FIN.touched || document.querySelector('#finMain .fixbox'))) { FIN.next = d; finStamp(); return; }
     finTake(d);
   }).withFailureHandler(function (e) {
@@ -2848,19 +2848,38 @@ function bkKey() { return FIN.from + '_' + FIN.to; }
 function bkReady() { return !!(BKS.B && BKS.key === bkKey()); }
 function bkDone() { var w = BKS.wait; BKS.wait = []; w.forEach(function (f) { f(); }); if (FIN.tab === 'buku' && FIN.data) bbShow(); if (RD.open) rdRender(); }
 // The ledger of the period on screen. Asked for once the report has arrived, and again after every reload.
+// 3 Dec, first hour live: the server answered every call in 2 to 5 s, but an answer sometimes never reached the browser
+// (tiny calls too, and from outside this page). So a call with no answer after 15 s is asked again beside the first
+// one, three times at most; the first answer wins and the others are dropped.
 function bkLoad() {
   if (FIN_SITE !== 'SK') return;
-  var key = bkKey();
+  var key = bkKey(), seq = BKS.seq = (BKS.seq || 0) + 1, tries = 0, fails = 0, over = false, timer = null;
   BKS.loading = true; BKS.err = '';
-  google.script.run.withSuccessHandler(function (L) {
-    if (key !== bkKey()) { BKS.loading = false; bkLoad(); return; }   // the period changed meanwhile
-    BKS.loading = false; BKS.B = BK.unpack(L); BKS.key = key;
-    // the report on screen and this ledger come from two different readings of the data: take the newer report once
-    var cap = FIN.data && FIN.data.buku ? FIN.data.buku.cap : 0;
-    if (BKS.label && FIN.data && FIN.data.buku) { FIN.data.buku.cap = L.cap; BKS.label = false; }   // only a pihak was named: no number moved, the report on screen stays
-    else if (cap && L.cap && cap !== L.cap && !BKS.resync && !FIN.loading) { BKS.resync = true; finLoad(); } else if (cap === L.cap) BKS.resync = false;
-    bkDone();
-  }).withFailureHandler(function (e) { BKS.loading = false; BKS.err = String(e && e.message || e); bkDone(); }).finLedger({ from: FIN.from, to: FIN.to });
+  var live = function () { return !over && seq === BKS.seq; };
+  var ask = function () {
+    tries++;
+    google.script.run.withSuccessHandler(function (L) {
+      if (!live()) return;
+      over = true; clearTimeout(timer);
+      if (key !== bkKey()) { BKS.loading = false; bkLoad(); return; }   // the period changed meanwhile
+      BKS.loading = false; BKS.B = BK.unpack(L); BKS.key = key;
+      var cap = FIN.data && FIN.data.buku ? FIN.data.buku.cap : 0, far = !!(cap && L.cap) && Math.abs(cap - L.cap) > 120000;
+      if (BKS.label && FIN.data && FIN.data.buku) { FIN.data.buku.cap = L.cap; BKS.label = false; }   // only a pihak was named: no number moved, the report on screen stays
+      // the report on screen and this ledger come from readings more than two minutes apart: take the newer report once
+      // (two people opening the page in the same seconds each read the data, a few seconds apart: that is one reading)
+      else if (far && !BKS.resync && !FIN.loading) { BKS.resync = true; finLoad(); } else if (!far) BKS.resync = false;
+      bkDone();
+    }).withFailureHandler(function (e) {
+      if (!live()) return;
+      fails++;
+      var msg = String(e && e.message || e);
+      // a lost answer (the 90 s limit): the other tries may still answer; any other problem, or the last try, is shown
+      if (/detik tanpa jawaban/.test(msg) && (fails < tries || tries < 3)) return;
+      over = true; clearTimeout(timer); BKS.loading = false; BKS.err = msg; bkDone();
+    }).finLedger({ from: FIN.from, to: FIN.to });
+    if (tries < 3) timer = setTimeout(function () { if (live()) ask(); }, BKS.retryMs || 15000);
+  };
+  ask();
 }
 function bkNeed(f) { if (bkReady()) { f(); return; } BKS.wait.push(f); if (!BKS.loading) bkLoad(); }
 
