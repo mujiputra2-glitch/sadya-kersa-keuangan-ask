@@ -837,7 +837,8 @@ html.cop-lock,html.cop-lock body{overflow:hidden}
   function $(id) { return document.getElementById(id); }
   // 19 Nov: a call that hangs ends with a clear message instead of a loader that spins forever. The Copilot may work
   // up to about 5 minutes (Apps Script stops at 6); a statement upload up to 2.5; everything else 90 s.
-  var LIMIT = { finChat: 330000, finUploadBank: 150000, skdLogin: 30000 };
+  // 3 Dec (P71): writing the raw-data Sheet reads everything again and writes some thousand rows
+  var LIMIT = { finChat: 330000, finUploadBank: 150000, skdLogin: 30000, finSheetRefresh: 330000 };
   function post(fn, args, tok) {
     var ms = LIMIT[fn] || 90000, ctl = typeof AbortController === 'function' ? new AbortController() : null, timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : null;
     var slow = function () { return new Error('Server sedang lambat (lebih dari ' + Math.round(ms / 1000) + ' detik tanpa jawaban). Coba lagi sebentar lagi.'); };
