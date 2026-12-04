@@ -797,6 +797,10 @@ html.cop-lock,html.cop-lock body{overflow:hidden}
   var CFG = {"api":"https://script.google.com/macros/s/AKfycbzYGYkdSKhkw48H_IDpvIGr997_NQLbkJFz80Xq3rOf5A6C4i5isMhZCxW6Nnm9zRsI/exec","clientId":"68726268672-6qpag1kepeu3nqc168en6cr7na6rbf2i.apps.googleusercontent.com"};
   // asking: a Google prompt is open, so calls that end together on SESI_HABIS ask only once.
   var KEY = 'skd_token', started = false, ready = false, asking = false;
+  // 4 Dec 2026 (Firman: the admin's Tandai lunas "ga terjadi apa2"): calls that met SESI_HABIS wait here and are sent
+  // again once the new sign-in is through, instead of being dropped by the reload. The API answers SESI_HABIS before
+  // it runs any function, so none of them ran; each is sent once more, with the page's own handlers.
+  var waiting = [], READS = /^(get|fin(Ledger|Load)$|skdWho$)/;
   function token() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
   function setToken(t) { keepClear(); try { if (t) localStorage.setItem(KEY, t); else localStorage.removeItem(KEY); } catch (e) {} }
   // 19 Nov (Muji: "make everything so its really fast"): the last answer of the two big reads (dashboard data, finance
@@ -851,7 +855,7 @@ html.cop-lock,html.cop-lock body{overflow:hidden}
         if (j && j.ok) return j.data;
         var err = new Error((j && j.error) || 'Server tidak menjawab.');
         if (j && (j.error === 'SESI_HABIS' || j.error === 'TIDAK_TERDAFTAR')) {
-          err.auth = true; setToken('');
+          err.auth = true; err.code = j.error; setToken('');
           // Not on the list: say so and stop (no automatic retry with the same account).
           if (j.error === 'SESI_HABIS') showLogin('Sesi sudah habis. Silakan masuk lagi.', true);
           else showLogin((j.email || 'Email ini') + ' tidak punya akses ke dashboard ini. Pakai akun Google lain lewat tombol di bawah.', false);
@@ -882,7 +886,14 @@ html.cop-lock,html.cop-lock body{overflow:hidden}
           }
           if (ok) ok(d, user);
         }, function (e) {
-          if (e.auth) return;
+          if (e.auth) {
+            if (e.code === 'SESI_HABIS' && waiting.length < 20) {
+              waiting.push({ fn: fn, args: args, ok: ok, fail: fail, user: user });
+              // a change the user made is not lost: the sign-in card says so
+              if (!READS.test(fn)) { $('skdMsg').textContent = 'Sesi sudah habis. Masuk lagi: perubahan yang tadi Anda simpan langsung disimpan setelah itu.'; $('skdMsg').hidden = false; }
+            }
+            return;
+          }
           // the kept copy stays on screen; the page says it could not be refreshed
           if (early) { try { document.dispatchEvent(new CustomEvent('skd-stale', { detail: { fn: fn, at: had.at, message: e.message } })); } catch (x) {} return; }
           if (fail) fail(e, user);
@@ -927,7 +938,12 @@ html.cop-lock,html.cop-lock body{overflow:hidden}
     post('skdLogin', [resp.credential], '').then(function (d) {
       setToken(d.token);
       $('skdLogin').hidden = true;
-      if (started) location.reload(); else { started = true; skStart(); }
+      if (started) {
+        // calls that waited are sent again (a save first: the order they came in); with none, the page loads again as before
+        if (!waiting.length) return location.reload();
+        var again = waiting; waiting = [];
+        again.forEach(function (c) { runner(c.ok, c.fail, c.user)[c.fn].apply(null, c.args); });
+      } else { started = true; skStart(); }
     }, function (e) { if (!e.auth) $('skdMsg').textContent = e.message; });
   }
   window.skdGate = function () {
